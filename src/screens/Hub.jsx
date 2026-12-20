@@ -17,6 +17,7 @@ import { Page, Btn, Mono } from "../ui";
 import { C, FONT, R, T } from "../theme";
 import { MOTION, DURATION } from "../motion";
 import DotHero from "../DotHero";
+import WelcomeTour, { shouldAutoShowTour } from "./WelcomeTour";
 
 // Full-bleed hero poster card. The operator artwork (public/hero-*.jpg)
 // fills the card; the console name sits over a bottom fade. If the
@@ -174,12 +175,24 @@ function PosterCard({
 }
 
 export default function Hub() {
-  const { profile, signOut } = useAuth();
+  const { session, profile, signOut } = useAuth();
   const { t } = useI18n();
-  const { setConsoleMode, availableConsoles } = useConsole();
+  const { setConsoleMode, availableConsoles, mySquad } = useConsole();
   const { mode } = useTheme();
   const isMobile = useIsMobile();
   const isLight = mode === "light";
+
+  // First login for a new recruit: open the welcome tour over the Hub.
+  // Re-checked once the squad row arrives (bootcamp members qualify).
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourChecked, setTourChecked] = useState(false);
+  useEffect(() => {
+    if (tourChecked || !session?.user) return;
+    if (shouldAutoShowTour(session.user, mySquad)) {
+      setTourOpen(true);
+      setTourChecked(true);
+    }
+  }, [session, mySquad, tourChecked]);
 
   // Consoles locked for everyone regardless of role. The banner still
   // renders so users can see what's planned, but it's unclickable and
@@ -336,6 +349,12 @@ export default function Hub() {
           {t("auth.footer")}
         </div>
       </div>
+
+      <WelcomeTour
+        open={tourOpen}
+        onClose={() => setTourOpen(false)}
+        onEnterBootcamp={availableConsoles.bootcamp ? () => setConsoleMode("bootcamp") : undefined}
+      />
     </Page>
   );
 }

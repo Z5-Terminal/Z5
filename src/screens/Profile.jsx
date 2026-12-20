@@ -12,6 +12,7 @@ import { useIsMobile } from "../useIsMobile";
 import { C, R, T } from "../theme";
 import { uploadProfileAvatar, profileAvatarPublicUrl } from "../data/avatars";
 import Gear from "./Gear";
+import WelcomeTour from "./WelcomeTour";
 
 // Panels that hold nothing but list rows sit tighter than content panels,
 // so the rows don't float inside the card.
@@ -285,6 +286,7 @@ export default function Profile() {
   const [okId, setOkId] = useState("");
   const [errPw, setErrPw] = useState("");
   const [okPw, setOkPw] = useState("");
+  const [tourOpen, setTourOpen] = useState(false);
 
   const view = nav.view;
   const openGear = () => setNav({ view: "gear", kind: "push" });
@@ -482,14 +484,24 @@ export default function Profile() {
 
         {/* Console — back to the Hub; nothing is lost, so no confirm */}
         <Panel style={listPanelPadding(isMobile)}>
-          <Row
-            onClick={switchConsole}
-            chevron
-            leading={<IconTile icon="swap" />}
-            title={t("console.switch")}
-            subtitle={`${t("console.current")}: ${t(`console.${consoleMode || "terminal"}`)}`}
-          />
+          <List>
+            <Row
+              onClick={switchConsole}
+              chevron
+              leading={<IconTile icon="swap" />}
+              title={t("console.switch")}
+              subtitle={`${t("console.current")}: ${t(`console.${consoleMode || "terminal"}`)}`}
+            />
+            <Row
+              onClick={() => setTourOpen(true)}
+              chevron
+              leading={<IconTile icon="info" />}
+              title={t("tour.replay")}
+              subtitle={t("tour.replay_sub")}
+            />
+          </List>
         </Panel>
+        <WelcomeTour open={tourOpen} onClose={() => setTourOpen(false)} />
 
         {/* Sign out — last thing on the page */}
         <Btn
