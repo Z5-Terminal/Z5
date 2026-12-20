@@ -184,7 +184,7 @@ export default function Hub() {
   // Consoles locked for everyone regardless of role. The banner still
   // renders so users can see what's planned, but it's unclickable and
   // shows a "Coming soon" label in place of the no-access tag.
-  const LOCKED_CONSOLES = ["bootcamp"];
+  const LOCKED_CONSOLES = [];
   const isLocked = (mode) => LOCKED_CONSOLES.includes(mode);
 
   const banners = [
