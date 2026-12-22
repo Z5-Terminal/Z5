@@ -10,7 +10,7 @@ const BUCKET = "drill-photos";
 const TABLE = "counter_drills";
 const PAGE = 1000; // PostgREST's default row cap
 const MAX_PHOTO_EDGE = 2000;
-const FIELDS = ["id", "day", "started_at", "duration_ms", "count", "notes", "photos"];
+const FIELDS = ["id", "day", "started_at", "duration_ms", "count", "name", "notes", "photos"];
 
 const cacheKey = (userId) => `z5-counter-drills:${userId}`;
 
@@ -57,6 +57,7 @@ export function addDrill(userId, { startedAt, endedAt, count }) {
     started_at: new Date(startedAt).toISOString(),
     duration_ms: Math.max(0, Math.round(endedAt - startedAt)),
     count,
+    name: "",
     notes: "",
     photos: [],
     dirty: newId(),

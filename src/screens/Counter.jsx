@@ -13,7 +13,7 @@ import { useTheme } from "../ThemeContext";
 import { useIsMobile } from "../useIsMobile";
 import { C, R, T, NUM, FONT } from "../theme";
 import {
-  PageHeader, Panel, List, Row, Btn, IconButton, Num, Field, Textarea, Notice, ErrLine,
+  PageHeader, Panel, List, Row, Btn, IconButton, Num, Field, Input, Textarea, Notice, ErrLine,
   EmptyState, Skeleton, Modal, FullScreen, ConfirmDialog, Icon,
 } from "../ui";
 import {
@@ -322,7 +322,7 @@ export default function Counter() {
                 key={d.id}
                 chevron
                 onClick={() => { setJustEnded(false); setOpenId(d.id); }}
-                title={t("counter.drill_n", { n: g.drills.length - i })}
+                title={d.name?.trim() ? <bdi>{d.name}</bdi> : t("counter.drill_n", { n: g.drills.length - i })}
                 subtitle={<DrillMeta drill={d} />}
                 trailing={<>
                   {d.photos.length > 0 && <Icon name="camera" size={16} style={{ color: C.dim }} title={t("counter.has_photo")} />}
@@ -379,7 +379,7 @@ function DrillMeta({ drill }) {
   );
 }
 
-// Notes and photos of one drill. Notes save on every keystroke; the parent
+// Name, notes and photos of one drill. Text saves on every keystroke; the parent
 // syncs when the dialog closes.
 function DrillEditor({ drill, userId, onPatch, onDone, onDelete }) {
   const { t } = useI18n();
@@ -416,6 +416,16 @@ function DrillEditor({ drill, userId, onPatch, onDone, onDelete }) {
         <Num style={{ ...T.largeTitle, color: C.bright }}>{drill.count}</Num>
         <span style={{ ...T.callout, color: C.dim }}><DrillMeta drill={{ ...drill, notes: "" }} /></span>
       </div>
+
+      <Field label={t("counter.name")}>
+        <Input
+          dir="auto"
+          value={drill.name || ""}
+          maxLength={80}
+          placeholder={t("counter.name_placeholder")}
+          onChange={(e) => onPatch({ name: e.target.value })}
+        />
+      </Field>
 
       <Field label={t("counter.notes")}>
         <Textarea
