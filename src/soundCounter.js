@@ -4,7 +4,9 @@
 // memory, until the person shares or deletes it. Nothing is uploaded.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-// Peak level (0–1) a sound must reach at each sensitivity.
+// Peak level (0–1) a sound must reach at each sensitivity; the worklet
+// also wants most of that loudness held for its first 40 ms. Check a
+// change against calibration recordings: scripts/replay-calibration.mjs.
 const THRESHOLD = { low: 0.6, medium: 0.3, high: 0.12 };
 export const MAX_RECORD_SECONDS = 180;
 export const SENSITIVITIES = Object.keys(THRESHOLD);
