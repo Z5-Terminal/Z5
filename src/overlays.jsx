@@ -88,6 +88,44 @@ function useFocusHandoff(ref, active) {
   }, [active, ref]);
 }
 
+// ── FullScreen ──────────────────────────────────────────────────────
+// Takes over the whole screen, navigation included, for a task that needs
+// undivided attention. The content must offer its own way out.
+export function FullScreen({ label, children }) {
+  const ref = useRef(null);
+  useTheme();
+  useEffect(() => lockScroll(), []);
+  useFocusHandoff(ref, true);
+  return (
+    <Portal>
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        style={{
+          position: "fixed",
+          inset: 0,
+          zIndex: Z.floating,
+          boxSizing: "border-box",
+          paddingTop: "calc(12px + var(--safe-top))",
+          paddingBottom: "calc(16px + var(--safe-bottom))",
+          paddingInline: "calc(16px + max(var(--safe-left), var(--safe-right)))",
+          background: C.bg,
+          color: C.text,
+          fontFamily: FONT,
+          ...T.body,
+          outline: "none",
+          animation: `z5-materialize ${DURATION.move}ms var(--z5-spring) backwards`,
+        }}
+      >
+        {children}
+      </div>
+    </Portal>
+  );
+}
+
 // ── Modal ───────────────────────────────────────────────────────────
 // Desktop: centered dialog that materialises (blur + scale + fade).
 // Mobile:  bottom sheet on a spring — follows the finger 1:1 from its

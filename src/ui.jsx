@@ -25,7 +25,7 @@ import { MOTION, DURATION } from "./motion";
 import { Icon } from "./icons";
 import { Modal } from "./overlays";
 
-export { Modal, Menu, Lightbox } from "./overlays";
+export { Modal, Menu, Lightbox, FullScreen } from "./overlays";
 export { Icon } from "./icons";
 
 // ── Layout constants ────────────────────────────────────────────────

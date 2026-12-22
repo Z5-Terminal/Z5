@@ -12,10 +12,9 @@ import { useI18n, fmtWhen } from "../i18n";
 import { useTheme } from "../ThemeContext";
 import { useIsMobile } from "../useIsMobile";
 import { C, R, T, NUM, FONT } from "../theme";
-import { MOTION } from "../motion";
 import {
   PageHeader, Panel, List, Row, Btn, IconButton, Num, Field, Textarea, Notice, ErrLine,
-  EmptyState, Skeleton, Modal, ConfirmDialog, Icon, ABOVE_TABBAR,
+  EmptyState, Skeleton, Modal, FullScreen, ConfirmDialog, Icon,
 } from "../ui";
 import {
   listLocalDrills, addDrill, updateDrill, deleteDrill, syncDrills, localDay,
@@ -149,14 +148,13 @@ export default function Counter() {
     setState((s) => (s.startedAt === null ? s : { ...s, count: s.count + 1 }));
     if (navigator.vibrate) navigator.vibrate(12);
   };
-  // (A disabled button still gets pointerdown, hence the running checks.)
   function onPointerDown(e) {
-    if (!running || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     lastPointer.current = Date.now();
     add();
   }
   function onClick(e) {
-    if (running && e.detail === 0 && Date.now() - lastPointer.current > 700) add();
+    if (e.detail === 0 && Date.now() - lastPointer.current > 700) add();
   }
 
   const undo = () => setState((s) => ({ ...s, count: Math.max(0, s.count - 1) }));
@@ -180,136 +178,134 @@ export default function Counter() {
 
   return (
     <div>
-      <div style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: isMobile ? 12 : 16,
-        // Fill the screen between the top bar and the tab bar, leaving the
-        // top of the drill list in view.
-        height: isMobile
-          ? `calc(100dvh - 131px - var(--safe-top) - ${ABOVE_TABBAR})`
-          : "calc(100dvh - 160px)",
-        minHeight: 420,
-      }}>
-        <PageHeader
-          title={t("counter.title")}
-          action={running && (
-            <Btn type="button" small onClick={() => setConfirm("discard")}>{t("counter.discard")}</Btn>
-          )}
-        />
+      <PageHeader title={t("counter.title")} />
 
-        <div role="timer" aria-label={t("counter.time")} style={{
-          textAlign: "center",
-          fontSize: isMobile ? 56 : 72,
-          lineHeight: 1.05,
-          fontWeight: 700,
-          letterSpacing: "-0.025em",
-          color: running ? C.bright : C.dim,
-          transition: `color ${MOTION.fade}`,
-        }}>
-          <Clock startedAt={state.startedAt} />
+      {saveFailed && !running && <Notice tone="error" style={{ marginTop: 12 }}>{t("counter.save_failed")}</Notice>}
+
+      <Panel>
+        <div style={{ textAlign: "center", padding: "8px 0 20px" }}>
+          <div style={{ ...T.callout, color: C.dim }}>{t("counter.today_total")}</div>
+          <Num style={{ display: "block", fontSize: 64, lineHeight: 1.15, fontWeight: 700, letterSpacing: "-0.03em", color: C.bright }}>
+            {todayTotal}
+          </Num>
         </div>
+        <Btn type="button" primary fullWidth onClick={() => setState({ count: 0, startedAt: Date.now() })}>
+          {t("counter.start")}
+        </Btn>
+        <div style={{ ...T.footnote, color: C.dim, textAlign: "center", marginTop: 12 }}>
+          {offline && drills.some((d) => d.dirty) ? t("counter.not_synced") : t("counter.private")}
+        </div>
+      </Panel>
 
-        <button
-          type="button"
-          data-press="scale"
-          data-press-depth="soft"
-          disabled={!running}
-          aria-label={t("counter.tap_label", { n: state.count })}
-          onPointerDown={onPointerDown}
-          onClick={onClick}
-          onContextMenu={(e) => e.preventDefault()}
-          style={{
-            all: "unset",
-            boxSizing: "border-box",
-            position: "relative",
-            flex: 1,
-            minHeight: 0,
+      {/* During a drill nothing else is on screen: clock, tap area, controls. */}
+      {running && (
+        <FullScreen label={t("counter.drill")}>
+          <div style={{
             display: "flex",
             flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            overflow: "hidden",
-            borderRadius: R.sheet,
-            background: C.panel,
-            border: `1px solid ${C.border}`,
-            boxShadow: C.shadow,
-            cursor: running ? "pointer" : "default",
-            fontFamily: FONT,
-            // Taps only during a drill: no scrolling, zooming, selecting or
-            // long-press menu. Between drills the page scrolls from here.
-            touchAction: running ? "none" : "manipulation",
-            userSelect: "none",
-            WebkitUserSelect: "none",
-            WebkitTouchCallout: "none",
-          }}
-        >
-          <img
-            src={`${import.meta.env.BASE_URL}z5-logo.png`}
-            alt=""
-            draggable={false}
-            style={{
-              position: "absolute",
-              top: isMobile ? 20 : 28,
-              height: isMobile ? 44 : 60,
-              width: "auto",
-              pointerEvents: "none",
-              opacity: running ? 0.85 : 0.4,
-              filter: mode === "dark" ? "invert(0.9)" : "none",
-            }}
-          />
-          <span
-            key={state.count}
-            aria-hidden
-            style={{
-              ...NUM,
-              fontSize: countSize,
-              lineHeight: 1,
-              fontWeight: 700,
-              letterSpacing: "-0.04em",
-              color: running ? C.bright : C.dim,
-              animation: state.count > 0 ? "z5-pop 220ms var(--z5-spring)" : "none",
-            }}
-          >
-            {state.count}
-          </span>
-          <span aria-hidden style={{
-            position: "absolute",
-            bottom: isMobile ? 20 : 28,
-            ...T.callout,
-            color: C.dim,
+            gap: isMobile ? 12 : 16,
+            height: "100%",
+            maxWidth: 900,
+            marginInline: "auto",
           }}>
-            {running ? t("counter.hint") : t("counter.idle_hint")}
-          </span>
-        </button>
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <Btn type="button" small onClick={() => setConfirm("discard")}>{t("counter.discard")}</Btn>
+            </div>
 
-        <div style={{ display: "flex", gap: 10 }}>
-          {running ? (
-            <>
+            <div role="timer" aria-label={t("counter.time")} style={{
+              textAlign: "center",
+              fontSize: isMobile ? 64 : 80,
+              lineHeight: 1.05,
+              fontWeight: 700,
+              letterSpacing: "-0.025em",
+              color: C.bright,
+            }}>
+              <Clock startedAt={state.startedAt} />
+            </div>
+
+            <button
+              type="button"
+              data-press="scale"
+              data-press-depth="soft"
+              aria-label={t("counter.tap_label", { n: state.count })}
+              onPointerDown={onPointerDown}
+              onClick={onClick}
+              onContextMenu={(e) => e.preventDefault()}
+              style={{
+                all: "unset",
+                boxSizing: "border-box",
+                position: "relative",
+                flex: 1,
+                minHeight: 0,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+                borderRadius: R.sheet,
+                background: C.panel,
+                border: `1px solid ${C.border}`,
+                boxShadow: C.shadow,
+                cursor: "pointer",
+                fontFamily: FONT,
+                // Taps only: no scrolling, zooming, selecting or long-press menu.
+                touchAction: "none",
+                userSelect: "none",
+                WebkitUserSelect: "none",
+                WebkitTouchCallout: "none",
+              }}
+            >
+              <img
+                src={`${import.meta.env.BASE_URL}z5-logo.png`}
+                alt=""
+                draggable={false}
+                style={{
+                  position: "absolute",
+                  top: "min(24px, 3dvh)",
+                  height: isMobile ? "min(44px, 9dvh)" : 60,
+                  width: "auto",
+                  pointerEvents: "none",
+                  opacity: 0.85,
+                  filter: mode === "dark" ? "invert(0.9)" : "none",
+                }}
+              />
+              <span
+                key={state.count}
+                aria-hidden
+                style={{
+                  ...NUM,
+                  fontSize: `min(${countSize}px, 18dvh)`,
+                  lineHeight: 1,
+                  fontWeight: 700,
+                  letterSpacing: "-0.04em",
+                  color: C.bright,
+                  animation: state.count > 0 ? "z5-pop 220ms var(--z5-spring)" : "none",
+                }}
+              >
+                {state.count}
+              </span>
+              <span aria-hidden style={{
+                position: "absolute",
+                bottom: "min(24px, 3dvh)",
+                ...T.callout,
+                color: C.dim,
+              }}>
+                {t("counter.hint")}
+              </span>
+            </button>
+
+            {saveFailed && <Notice tone="error">{t("counter.save_failed")}</Notice>}
+
+            <div style={{ display: "flex", gap: 10 }}>
               <Btn type="button" onClick={undo} disabled={state.count === 0} icon="minus"
                 style={{ flex: 1, opacity: state.count === 0 ? 0.4 : 1 }}>
                 {t("counter.undo")}
               </Btn>
               <Btn type="button" primary onClick={endDrill} style={{ flex: 1 }}>{t("counter.end")}</Btn>
-            </>
-          ) : (
-            <Btn type="button" primary fullWidth onClick={() => setState({ count: 0, startedAt: Date.now() })}>
-              {t("counter.start")}
-            </Btn>
-          )}
-        </div>
-      </div>
-
-      {saveFailed && <Notice tone="error" style={{ marginTop: 12 }}>{t("counter.save_failed")}</Notice>}
-
-      <Panel
-        title={t("counter.today_total")}
-        action={<Num style={{ ...T.title2, color: C.bright }}>{todayTotal}</Num>}
-      >
-        <div style={{ ...T.footnote, color: C.dim }}>
-          {offline && drills.some((d) => d.dirty) ? t("counter.not_synced") : t("counter.private")}
-        </div>
-      </Panel>
+            </div>
+          </div>
+        </FullScreen>
+      )}
 
       {days.length === 0 && (
         <Panel><EmptyState compact icon="tap" title={t("counter.empty")} /></Panel>
