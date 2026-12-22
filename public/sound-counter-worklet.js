@@ -24,8 +24,8 @@ const HIGHPASS_HZ = 200;   // ignore wind rumble and handling thumps
 const TREBLE_HZ = 3000;      // "treble" for the sharpness check
 const ATTACK_S = 0.003;      // the attack: the 3 ms before the jump. Not the jump
                              // itself: every loud bang is treble from there on
-const SHARP = 0.43;          // treble share of the attack (own shots 0.52 and up,
-                             // other people's 0.33 and down)
+const SHARP = 0.5;           // treble share of the attack (on two recordings, low and
+                             // medium: own shots 0.55 and up, others' 0.46 and down)
 const CONFIRM_S = 0.04;      // how long a sound must stay loud
 const SUSTAIN = 0.8;         // its loudness over CONFIRM_S, as a share of the level
 
