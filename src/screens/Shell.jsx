@@ -20,6 +20,7 @@ import MissionCreate from "./MissionCreate";
 import Checklist from "./Checklist";
 import Knowledge from "./Knowledge";
 import CourseProgress from "./CourseProgress";
+import Counter from "./Counter";
 import Cycles from "./recruitment/Cycles";
 import Candidates from "./recruitment/Candidates";
 
@@ -32,6 +33,7 @@ const TAB_ICON = {
   missions: "target",
   knowledge: "book",
   progress: "chart",
+  counter: "tap",
   roster: "people",
   profile: "person",
   cycles: "cycles",
@@ -98,6 +100,7 @@ export default function Shell() {
       mk("calendar", t("nav.calendar")),
       mk("missions", t("nav.missions")),
       mk("knowledge", t("nav.knowledge")),
+      mk("counter", t("nav.counter")),
     ];
     if (consoleMode === "bootcamp") {
       opsTabs.splice(3, 0, mk("progress", t("nav.progress")));
@@ -328,6 +331,7 @@ export default function Shell() {
     if (view === "calendar")  return <Calendar />;
     if (view === "missions")  return renderMissions();
     if (view === "knowledge") return <Knowledge isBootcamp={isBootcamp} canSquadEditKnowledge={mySquad?.can_edit_knowledge === true} />;
+    if (view === "counter")   return <Counter />;
     if (view === "roster" && isAdminOrOfficer) return <Roster />;
     if (view === "progress" && consoleMode === "bootcamp") return <CourseProgress />;
     return null;

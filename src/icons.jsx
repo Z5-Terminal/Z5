@@ -50,6 +50,11 @@ const PATHS = {
     <path d="m16.5 10.5 2 2 3.5-3.75" />
   </>,
 
+  tap: <>
+    <circle cx="12" cy="12" r="2.75" />
+    <circle cx="12" cy="12" r="8.5" />
+  </>,
+
   // ── Chevrons / arrows (use with flip for RTL) ──
   chevronForward: <path d="m9 5 7 7-7 7" />,
   chevronBack: <path d="m15 5-7 7 7 7" />,
