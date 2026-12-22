@@ -6,8 +6,9 @@
 // A sound is counted in two steps. It becomes a candidate when it jumps
 // above the sensitivity's level, well above what came before. CONFIRM_S
 // later it is counted only if it was also
-//   - sharp: its attack is mostly treble, like a shot's crack, not the
-//     dull low thump of a knock or a bump on the phone;
+//   - sharp: it starts with a treble crackle, as a shot right next to the
+//     phone does. A knock, or somebody else's shot further along the
+//     line, starts with a smooth low push instead, however loud it gets;
 //   - big: it stayed loud for all of CONFIRM_S, as a shot does, rather
 //     than dying out at once like a click, a bolt or a dropped case.
 // Tuned on calibration recordings: replay one through this file to check.
@@ -21,9 +22,10 @@ const CHUNK = 4096;        // samples per recorded chunk
 const HIGHPASS_HZ = 200;   // ignore wind rumble and handling thumps
 
 const TREBLE_HZ = 3000;      // "treble" for the sharpness check
-const ATTACK_PRE_S = 0.003;  // the attack: from 3 ms before the jump…
-const ATTACK_POST_S = 0.001; // …to 1 ms after it
-const SHARP = 0.38;          // treble share of the attack (shots ~0.5, thumps ~0.3)
+const ATTACK_S = 0.003;      // the attack: the 3 ms before the jump. Not the jump
+                             // itself: every loud bang is treble from there on
+const SHARP = 0.43;          // treble share of the attack (own shots 0.52 and up,
+                             // other people's 0.33 and down)
 const CONFIRM_S = 0.04;      // how long a sound must stay loud
 const SUSTAIN = 0.8;         // its loudness over CONFIRM_S, as a share of the level
 
@@ -40,11 +42,10 @@ class SoundCounter extends AudioWorkletProcessor {
     this.s2 = 0; // second stage's last output
     // The last few dozen ms of both signals, so a candidate's attack can
     // be measured once it is complete.
-    this.pre = Math.round(ATTACK_PRE_S * sampleRate);
-    this.post = Math.round(ATTACK_POST_S * sampleRate);
+    this.attack = Math.round(ATTACK_S * sampleRate);
     this.confirm = Math.round(CONFIRM_S * sampleRate);
     let size = 1;
-    while (size < this.confirm + this.pre + this.post + 256) size *= 2;
+    while (size < this.confirm + this.attack + 256) size *= 2;
     this.ringY = new Float32Array(size);
     this.ringT = new Float32Array(size);
     this.mask = size - 1;
@@ -83,11 +84,11 @@ class SoundCounter extends AudioWorkletProcessor {
     }
   }
 
-  // Treble share of the attack around frame `at`, read from the ring.
+  // Treble share of the attack that leads up to frame `at`, read from the ring.
   sharpness(at) {
     let all = 0;
     let treble = 0;
-    for (let f = at - this.pre; f <= at + this.post; f++) {
+    for (let f = at - this.attack; f < at; f++) {
       const y = this.ringY[f & this.mask];
       const t = this.ringT[f & this.mask];
       all += y * y;
