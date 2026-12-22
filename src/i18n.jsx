@@ -1088,6 +1088,15 @@ const EN = {
   "rec.exam_editor.remove_option": "Remove option",
   "rec.exam_editor.view_figure": "Enlarge figure",
   "common.copy_failed": "Couldn't copy automatically — the text is selected, copy it manually.",
+  "prof.push": "Notifications",
+  "prof.push_hint": "New missions, tasks and announcements, on this device.",
+  "prof.push_blocked": "Notifications are blocked for Z5. Allow them in the device settings, then come back here.",
+  "prof.push_unsupported": "This browser does not support notifications.",
+  "prof.push_error": "Could not turn notifications on. Check the connection and try again.",
+  "prof.push_install": "On iPhone, notifications work once Z5 is on the Home Screen:",
+  "prof.push_step1": "In Safari, tap Share.",
+  "prof.push_step2": "Choose Add to Home Screen.",
+  "prof.push_step3": "Open Z5 from the new icon, log in, and turn notifications on here.",
 };
 
 // ═══════════════════════════════════════════════
@@ -2099,4 +2108,13 @@ const HE = {
   "rec.exam_editor.remove_option": "הסר אפשרות",
   "rec.exam_editor.view_figure": "הגדל איור",
   "common.copy_failed": "ההעתקה האוטומטית נכשלה — הטקסט מסומן, אפשר להעתיק ידנית.",
+  "prof.push": "התראות",
+  "prof.push_hint": "משימות, מטלות והודעות חדשות, במכשיר הזה.",
+  "prof.push_blocked": "ההתראות של Z5 חסומות. יש לאפשר אותן בהגדרות המכשיר ולחזור לכאן.",
+  "prof.push_unsupported": "הדפדפן הזה לא תומך בהתראות.",
+  "prof.push_error": "לא הצלחנו להפעיל התראות. כדאי לבדוק את החיבור ולנסות שוב.",
+  "prof.push_install": "באייפון ההתראות עובדות אחרי שמוסיפים את Z5 למסך הבית:",
+  "prof.push_step1": "ב-Safari, לוחצים על שיתוף.",
+  "prof.push_step2": "בוחרים הוספה למסך הבית.",
+  "prof.push_step3": "פותחים את Z5 מהסמל החדש, מתחברים, ומפעילים כאן את ההתראות.",
 };

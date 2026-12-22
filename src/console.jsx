@@ -11,6 +11,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { supabase } from "./supabase";
+import { listenForOpen } from "./push";
 import {
   useAuth,
   canEnterTerminal,
@@ -24,6 +25,15 @@ export function ConsoleProvider({ children }) {
   const { profile, session } = useAuth();
   const [consoleMode, setConsoleMode] = useState(null);
   const [mySquad, setMySquad] = useState(null);
+  // Tab a tapped notification asked for; Shell shows it and clears it.
+  const [openTab, setOpenTab] = useState(null);
+
+  useEffect(() => listenForOpen(setOpenTab), []);
+
+  // Skip the Hub (or leave Recruitment, which has no such tab).
+  useEffect(() => {
+    if (openTab && profile) setConsoleMode((m) => (m === "bootcamp" ? m : "terminal"));
+  }, [openTab, profile]);
 
   // Reset mode whenever the session goes null (logout / new login).
   useEffect(() => {
@@ -60,6 +70,8 @@ export function ConsoleProvider({ children }) {
         clearConsole,
         availableConsoles,
         mySquad,
+        openTab,
+        setOpenTab,
       }}
     >
       {children}

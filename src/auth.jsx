@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import { supabase } from "./supabase";
+import { disablePush } from "./push";
 
 const AuthCtx = createContext(null);
 
@@ -141,6 +142,12 @@ export function AuthProvider({ children }) {
   }, [session, loadProfile]);
 
   const signOut = useCallback(async () => {
+    // A logged-out device must stop getting this person's notifications.
+    // Needs the live session, so it runs first; never holds up the logout.
+    await Promise.race([
+      disablePush().catch((e) => console.warn("disablePush failed", e)),
+      new Promise((resolve) => setTimeout(resolve, 2500)),
+    ]);
     await supabase.auth.signOut();
     setProfile(null);
     setSession(null);

@@ -10,6 +10,7 @@ import Shell from "./screens/Shell";
 import Hub from "./screens/Hub";
 import PublicSurvey from "./screens/PublicSurvey";
 import PublicExam from "./screens/PublicExam";
+import { syncPush } from "./push";
 import { C, T } from "./theme";
 
 // Hash routes that bypass auth entirely. Keep this list narrow — only
@@ -70,7 +71,7 @@ function usePublicRoute() {
 function Inner() {
   const { session, profile, profileError, loading, refreshProfile, signOut } = useAuth();
   const { consoleMode } = useConsole();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { mode: themeMode } = useTheme();
   const publicRoute = usePublicRoute();
   const [recovery, setRecovery] = useState(detectRecovery);
@@ -81,6 +82,10 @@ function Inner() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+
+  useEffect(() => {
+    if (profile?.id) syncPush(lang).catch((e) => console.warn("syncPush failed", e));
+  }, [profile?.id, lang]);
 
   // Arrived from a password-reset email: show the reset screen until a new
   // password is set, even though setSession() will have established a live

@@ -5,12 +5,13 @@ import { useTheme } from "../ThemeContext";
 import { useConsole } from "../console";
 import { supabase } from "../supabase";
 import {
-  Panel, PageHeader, Field, Btn, Input, ErrLine, OkLine, Badge, Avatar, Mono,
+  Panel, PageHeader, Field, Btn, Input, ErrLine, OkLine, Badge, Avatar, Mono, Notice, Switch,
   Row, List, Segmented, Skeleton, Spinner, ViewTransition, ELLIPSIS, IconTile,
 } from "../ui";
 import { useIsMobile } from "../useIsMobile";
 import { C, R, T } from "../theme";
 import { uploadProfileAvatar, profileAvatarPublicUrl } from "../data/avatars";
+import { pushSupport, pushState, enablePush, disablePush } from "../push";
 import Gear from "./Gear";
 
 // Panels that hold nothing but list rows sit tighter than content panels,
@@ -266,6 +267,71 @@ function SettingRow({ label, children }) {
   );
 }
 
+// Notifications for this device. On an iPhone browser tab the switch can't
+// work yet, so the way to get there takes its place.
+function PushSetting() {
+  const { t, lang } = useI18n();
+  const [support] = useState(pushSupport);
+  const [state, setState] = useState(null); // null while checking
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (support !== "ok") return undefined;
+    let cancelled = false;
+    // Permission can change in the device settings while we're in the background.
+    const check = () => pushState().then((s) => { if (!cancelled) setState(s); }).catch(() => {});
+    check();
+    document.addEventListener("visibilitychange", check);
+    return () => { cancelled = true; document.removeEventListener("visibilitychange", check); };
+  }, [support]);
+
+  async function toggle(on) {
+    setBusy(true); setErr("");
+    try {
+      if (on) setState(await enablePush(lang));
+      else { await disablePush(); setState("off"); }
+    } catch (e) {
+      console.warn("push toggle failed", e);
+      setErr(t("prof.push_error"));
+      setState(await pushState().catch(() => "off"));
+    } finally { setBusy(false); }
+  }
+
+  const note = { ...T.footnote, color: C.dim };
+  return (
+    <div style={{ paddingBottom: 10 }}>
+      <SettingRow label={t("prof.push")}>
+        {support === "ok" && (
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+            {busy && <Spinner size={16} />}
+            <Switch
+              ariaLabel={t("prof.push")}
+              checked={state === "on"}
+              disabled={busy || state === null || state === "blocked"}
+              onChange={toggle}
+            />
+          </span>
+        )}
+      </SettingRow>
+      {support === "install" ? (
+        <div style={note}>
+          {t("prof.push_install")}
+          <ol style={{ margin: "6px 0 0", paddingInlineStart: 20 }}>
+            <li>{t("prof.push_step1")}</li>
+            <li>{t("prof.push_step2")}</li>
+            <li>{t("prof.push_step3")}</li>
+          </ol>
+        </div>
+      ) : (
+        <div style={note}>{t(support === "ok" ? "prof.push_hint" : "prof.push_unsupported")}</div>
+      )}
+      {state === "blocked" && <Notice tone="warn" style={{ marginTop: 8 }}>{t("prof.push_blocked")}</Notice>}
+      <ErrLine>{err}</ErrLine>
+    </div>
+  );
+}
+
 export default function Profile() {
   const { profile, refreshProfile, signOut } = useAuth();
   const { t, lang, setLang, isRTL } = useI18n();
@@ -393,6 +459,7 @@ export default function Profile() {
                 ]}
               />
             </SettingRow>
+            <PushSetting />
           </List>
         </Panel>
 

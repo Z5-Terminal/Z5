@@ -50,7 +50,7 @@ function defaultViewFor(mode) {
 export default function Shell() {
   const { profile, signOut } = useAuth();
   const { t } = useI18n();
-  const { consoleMode, mySquad, clearConsole } = useConsole();
+  const { consoleMode, mySquad, clearConsole, openTab, setOpenTab } = useConsole();
   // Subscribe to theme so the sidebar / mobile top bar re-render after
   // a theme toggle. Without this, inline styles keep their stale C.*
   // values (because C is a mutable module export).
@@ -127,6 +127,14 @@ export default function Shell() {
       setActiveMissionId(null);
     }
   }
+
+  // Opened from a notification. Runs after the reset above, so it wins.
+  useEffect(() => {
+    if (!openTab || consoleMode === "recruitment") return;
+    goTab(openTab);
+    setOpenTab(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTab, consoleMode]);
 
   // ── View transitions ──────────────────────────────────────────────
   // Switching tabs cross-fades; going into a mission pushes in from the
