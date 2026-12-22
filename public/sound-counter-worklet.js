@@ -2,6 +2,15 @@
 // Runs on the audio thread (loaded by src/soundCounter.js). Audio is
 // looked at one block at a time and dropped, except in a calibration
 // drill (recordSeconds > 0), when it is also handed to the page.
+//
+// A sound is counted in two steps. It becomes a candidate when it jumps
+// above the sensitivity's level, well above what came before. CONFIRM_S
+// later it is counted only if it was also
+//   - sharp: its attack is mostly treble, like a shot's crack, not the
+//     dull low thump of a knock or a bump on the phone;
+//   - big: it stayed loud for all of CONFIRM_S, as a shot does, rather
+//     than dying out at once like a click, a bolt or a dropped case.
+// Tuned on calibration recordings: replay one through this file to check.
 
 const FOLLOW_S = 0.08;     // how fast the remembered loudness fades
 const HOLD_S = 0.11;       // shortest gap between two counted sounds
@@ -11,6 +20,13 @@ const ABOVE_NOISE = 6;     // times louder than the steady background
 const CHUNK = 4096;        // samples per recorded chunk
 const HIGHPASS_HZ = 200;   // ignore wind rumble and handling thumps
 
+const TREBLE_HZ = 3000;      // "treble" for the sharpness check
+const ATTACK_PRE_S = 0.003;  // the attack: from 3 ms before the jump…
+const ATTACK_POST_S = 0.001; // …to 1 ms after it
+const SHARP = 0.38;          // treble share of the attack (shots ~0.5, thumps ~0.3)
+const CONFIRM_S = 0.04;      // how long a sound must stay loud
+const SUSTAIN = 0.8;         // its loudness over CONFIRM_S, as a share of the level
+
 class SoundCounter extends AudioWorkletProcessor {
   constructor(options) {
     super();
@@ -18,6 +34,21 @@ class SoundCounter extends AudioWorkletProcessor {
     this.a = Math.exp((-2 * Math.PI * HIGHPASS_HZ) / sampleRate);
     this.x1 = 0;
     this.y1 = 0;
+    // Treble: two first-order high-passes in a row, on the raw input.
+    this.b = Math.exp((-2 * Math.PI * TREBLE_HZ) / sampleRate);
+    this.s1 = 0; // first stage's last output
+    this.s2 = 0; // second stage's last output
+    // The last few dozen ms of both signals, so a candidate's attack can
+    // be measured once it is complete.
+    this.pre = Math.round(ATTACK_PRE_S * sampleRate);
+    this.post = Math.round(ATTACK_POST_S * sampleRate);
+    this.confirm = Math.round(CONFIRM_S * sampleRate);
+    let size = 1;
+    while (size < this.confirm + this.pre + this.post + 256) size *= 2;
+    this.ringY = new Float32Array(size);
+    this.ringT = new Float32Array(size);
+    this.mask = size - 1;
+    this.pending = null; // the candidate being confirmed
     this.env = 0;
     this.history = new Array(LOOKBACK).fill(0);
     this.noise = 0;
@@ -29,6 +60,7 @@ class SoundCounter extends AudioWorkletProcessor {
     this.port.onmessage = (e) => {
       if (!e.data.muteFor) return;
       this.holdUntil = Math.max(this.holdUntil, currentTime + e.data.muteFor);
+      this.pending = null; // a finger heard just before its touch arrived
       this.port.postMessage({ type: "mute", frame: this.frame, seconds: e.data.muteFor });
     };
   }
@@ -49,30 +81,66 @@ class SoundCounter extends AudioWorkletProcessor {
     }
   }
 
+  // Treble share of the attack around frame `at`, read from the ring.
+  sharpness(at) {
+    let all = 0;
+    let treble = 0;
+    for (let f = at - this.pre; f <= at + this.post; f++) {
+      const y = this.ringY[f & this.mask];
+      const t = this.ringT[f & this.mask];
+      all += y * y;
+      treble += t * t;
+    }
+    return all > 0 ? Math.sqrt(treble / all) : 0;
+  }
+
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
     if (!ch) return true;
     if (this.chunk) this.record(ch);
     let peak = 0;
     let sum = 0;
+    let jump = -1; // first sample above the level in this block
     for (let i = 0; i < ch.length; i++) {
-      const y = this.a * (this.y1 + ch[i] - this.x1);
-      this.x1 = ch[i];
+      const x = ch[i];
+      const y = this.a * (this.y1 + x - this.x1);
+      const s1 = this.b * (this.s1 + x - this.x1);
+      const s2 = this.b * (this.s2 + s1 - this.s1);
+      this.x1 = x;
       this.y1 = y;
+      this.s1 = s1;
+      this.s2 = s2;
+      const f = (this.frame + i) & this.mask;
+      this.ringY[f] = y;
+      this.ringT[f] = s2;
       sum += y * y;
       const v = Math.abs(y);
       if (v > peak) peak = v;
+      if (jump < 0 && v > this.threshold) jump = i;
     }
     const dt = ch.length / sampleRate;
     const before = this.history.shift(); // loudness LOOKBACK blocks ago
     if (
+      !this.pending &&
       currentTime >= this.holdUntil &&
       peak > this.threshold &&
       peak > before * RISE &&
       peak > this.noise * ABOVE_NOISE
     ) {
       this.holdUntil = currentTime + HOLD_S;
-      this.port.postMessage({ type: "hit", frame: this.frame });
+      this.pending = { frame: this.frame, jump: this.frame + jump, sum: 0, seen: 0 };
+    }
+    const p = this.pending;
+    if (p) {
+      p.sum += sum;
+      p.seen += ch.length;
+      if (p.seen >= this.confirm) {
+        this.pending = null;
+        const level = Math.sqrt(p.sum / p.seen);
+        if (level >= this.threshold * SUSTAIN && this.sharpness(p.jump) >= SHARP) {
+          this.port.postMessage({ type: "hit", frame: p.frame });
+        }
+      }
     }
     this.env = Math.max(peak, this.env * Math.exp(-dt / FOLLOW_S));
     this.history.push(this.env);
