@@ -13,13 +13,14 @@ import { useTheme } from "../ThemeContext";
 import { useIsMobile } from "../useIsMobile";
 import { C, R, T, NUM, FONT } from "../theme";
 import {
-  PageHeader, Panel, List, Row, Btn, IconButton, Num, Field, Input, Textarea, Notice, ErrLine,
+  PageHeader, Panel, List, Row, Btn, IconButton, Switch, Segmented, Badge, Num, Field, Input, Textarea, Notice, ErrLine,
   EmptyState, Skeleton, Modal, FullScreen, ConfirmDialog, Icon,
 } from "../ui";
 import {
   listLocalDrills, addDrill, updateDrill, deleteDrill, syncDrills, localDay,
   uploadDrillPhoto, removeDrillPhoto, drillPhotoUrl,
 } from "../data/drills";
+import { useSoundCounter, soundCountingSupported, requestMicrophone, SENSITIVITIES } from "../soundCounter";
 
 const IDLE = { count: 0, startedAt: null };
 
@@ -32,6 +33,15 @@ function load(key) {
     if (Number.isFinite(s.startedAt)) return { count: s.count, startedAt: s.startedAt - elapsed };
     return elapsed > 0 || s.count > 0 ? { count: s.count, startedAt: Date.now() - elapsed } : IDLE;
   } catch { return IDLE; }
+}
+
+// "Count by sound" is a per-device choice: it depends on this microphone.
+const SOUND_KEY = "z5-counter-sound";
+function loadSound() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SOUND_KEY)) || {};
+    return { on: s.on === true, sensitivity: SENSITIVITIES.includes(s.sensitivity) ? s.sensitivity : "medium" };
+  } catch { return { on: false, sensitivity: "medium" }; }
 }
 
 // 00:00.0, or 1:00:00.0 past the hour.
@@ -97,7 +107,10 @@ export default function Counter() {
   const [openId, setOpenId] = useState(null);
   const [justEnded, setJustEnded] = useState(false);
   const [confirm, setConfirm] = useState(null); // "discard" | drill id
+  const [sound, setSound] = useState(loadSound);
+  const [micBlocked, setMicBlocked] = useState(false);
   const lastPointer = useRef(0);
+  const lastHeard = useRef(-Infinity);
 
   const running = state.startedAt !== null;
 
@@ -106,6 +119,34 @@ export default function Counter() {
   }, [storageKey, state]);
 
   useWakeLock(running);
+
+  useEffect(() => {
+    try { localStorage.setItem(SOUND_KEY, JSON.stringify(sound)); } catch { /* storage unavailable */ }
+  }, [sound]);
+
+  const addOne = () => setState((s) => (s.startedAt === null ? s : { ...s, count: s.count + 1 }));
+  const undo = () => setState((s) => ({ ...s, count: Math.max(0, s.count - 1) }));
+
+  // No vibration here: the microphone would hear it.
+  const { status: micStatus, touched } = useSoundCounter({
+    active: running && sound.on,
+    sensitivity: sound.sensitivity,
+    onHit: () => { lastHeard.current = performance.now(); addOne(); },
+  });
+  // The microphone can hear a finger land just before the touch arrives;
+  // take that one back so a tap never counts twice.
+  function onTouchScreen() {
+    if (!sound.on) return;
+    touched();
+    if (performance.now() - lastHeard.current < 60) undo();
+    lastHeard.current = -Infinity;
+  }
+
+  async function toggleSound(on) {
+    setMicBlocked(false);
+    if (on && !(await requestMicrophone())) { setMicBlocked(true); return; }
+    setSound((s) => ({ ...s, on }));
+  }
 
   const refresh = useCallback(() => setDrills(listLocalDrills(userId)), [userId]);
   const sync = useCallback(async () => {
@@ -145,8 +186,8 @@ export default function Counter() {
   // taps are never swallowed. Keyboards and screen readers only send a
   // click, so a click with no recent touch-down counts too.
   const add = () => {
-    setState((s) => (s.startedAt === null ? s : { ...s, count: s.count + 1 }));
-    if (navigator.vibrate) navigator.vibrate(12);
+    addOne();
+    if (!sound.on && navigator.vibrate) navigator.vibrate(12);
   };
   function onPointerDown(e) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -156,8 +197,6 @@ export default function Counter() {
   function onClick(e) {
     if (e.detail === 0 && Date.now() - lastPointer.current > 700) add();
   }
-
-  const undo = () => setState((s) => ({ ...s, count: Math.max(0, s.count - 1) }));
 
   function endDrill() {
     const drill = addDrill(userId, { startedAt: state.startedAt, endedAt: Date.now(), count: state.count });
@@ -197,10 +236,35 @@ export default function Counter() {
         </div>
       </Panel>
 
+      {soundCountingSupported() && (
+        <Panel
+          title={<span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <Icon name="mic" size={18} />{t("counter.sound")}<Badge>{t("counter.trial")}</Badge>
+          </span>}
+          action={<Switch checked={sound.on} onChange={toggleSound} ariaLabel={t("counter.sound")} />}
+        >
+          <div style={{ ...T.footnote, color: C.dim }}>{t("counter.sound_help")}</div>
+          {sound.on && (
+            <div style={{ marginTop: 14 }}>
+              <Field label={t("counter.sensitivity")}>
+                <Segmented
+                  fullWidth
+                  ariaLabel={t("counter.sensitivity")}
+                  value={sound.sensitivity}
+                  onChange={(sensitivity) => setSound((s) => ({ ...s, sensitivity }))}
+                  options={SENSITIVITIES.map((v) => ({ value: v, label: t(`counter.sens_${v}`) }))}
+                />
+              </Field>
+            </div>
+          )}
+          {micBlocked && <ErrLine>{t("counter.mic_blocked")}</ErrLine>}
+        </Panel>
+      )}
+
       {/* During a drill nothing else is on screen: clock, tap area, controls. */}
       {running && (
         <FullScreen label={t("counter.drill")}>
-          <div style={{
+          <div onPointerDownCapture={onTouchScreen} style={{
             display: "flex",
             flexDirection: "column",
             gap: isMobile ? 12 : 16,
@@ -290,7 +354,7 @@ export default function Counter() {
                 ...T.callout,
                 color: C.dim,
               }}>
-                {t("counter.hint")}
+                {sound.on ? t(`counter.mic_${micStatus}`) : t("counter.hint")}
               </span>
             </button>
 

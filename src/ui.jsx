@@ -1128,7 +1128,7 @@ export function ChipRow({ label, children, style }) {
 }
 
 // iOS-style switch. The knob travels on a spring.
-export function Switch({ checked, onChange, label, disabled }) {
+export function Switch({ checked, onChange, label, ariaLabel, disabled }) {
   const { isRTL } = useI18n();
   const travel = 18 * (isRTL ? -1 : 1);
   return (
@@ -1136,7 +1136,7 @@ export function Switch({ checked, onChange, label, disabled }) {
       type="button"
       role="switch"
       aria-checked={!!checked}
-      aria-label={typeof label === "string" ? label : undefined}
+      aria-label={ariaLabel || (typeof label === "string" ? label : undefined)}
       disabled={disabled}
       onClick={(e) => { e.stopPropagation(); onChange && onChange(!checked); }}
       style={{

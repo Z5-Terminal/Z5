@@ -50,6 +50,10 @@ const PATHS = {
     <path d="m16.5 10.5 2 2 3.5-3.75" />
   </>,
 
+  mic: <>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" />
+  </>,
   tap: <>
     <circle cx="12" cy="12" r="2.75" />
     <circle cx="12" cy="12" r="8.5" />
