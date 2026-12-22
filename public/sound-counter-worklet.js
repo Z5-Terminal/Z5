@@ -53,13 +53,15 @@ class SoundCounter extends AudioWorkletProcessor {
     this.history = new Array(LOOKBACK).fill(0);
     this.noise = 0;
     this.holdUntil = currentTime + 0.3; // skip the microphone's start-up click
+    this.muteUntil = this.holdUntil;    // the part of that a click can't lift
     this.frame = 0; // samples seen so far
     this.recordLeft = Math.round((options.processorOptions.recordSeconds || 0) * sampleRate);
     this.chunk = this.recordLeft ? new Int16Array(CHUNK) : null;
     this.filled = 0;
     this.port.onmessage = (e) => {
       if (!e.data.muteFor) return;
-      this.holdUntil = Math.max(this.holdUntil, currentTime + e.data.muteFor);
+      this.muteUntil = Math.max(this.muteUntil, currentTime + e.data.muteFor);
+      this.holdUntil = Math.max(this.holdUntil, this.muteUntil);
       this.pending = null; // a finger heard just before its touch arrived
       this.port.postMessage({ type: "mute", frame: this.frame, seconds: e.data.muteFor });
     };
@@ -137,7 +139,13 @@ class SoundCounter extends AudioWorkletProcessor {
       if (p.seen >= this.confirm) {
         this.pending = null;
         const level = Math.sqrt(p.sum / p.seen);
-        if (level >= this.threshold * SUSTAIN && this.sharpness(p.jump) >= SHARP) {
+        if (level < this.threshold * SUSTAIN) {
+          // Only a click, and it is over: forget it, so it can't hide a
+          // real shot right behind it. A touch's mute still stands.
+          this.holdUntil = this.muteUntil;
+          this.env = 0;
+          this.history.fill(0);
+        } else if (this.sharpness(p.jump) >= SHARP) {
           this.port.postMessage({ type: "hit", frame: p.frame });
         }
       }
