@@ -156,11 +156,14 @@ export default function DotHero({ dotsSrc, fallbackSrc, variant = "dark", intera
       const scale = Math.max(w / data.fw, h / data.fh);
       const offX = (w - data.fw * scale) / 2, offY = (h - data.fh * scale) / 2;
       const n = data.n;
+      // Smallest dot. Small phone banners need finer dots, or the field
+      // clogs into a solid silhouette.
+      const minR = Math.min(0.6, w * 0.002);
       hx = new Float32Array(n); hy = new Float32Array(n); hr = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         hx[i] = offX + data.x[i] * scale;
         hy[i] = offY + data.y[i] * scale;
-        hr[i] = data.sq[i] ? data.r[i] * scale : Math.max(0.6, data.r[i] * scale * SIZE);
+        hr[i] = data.sq[i] ? data.r[i] * scale : Math.max(minR, data.r[i] * scale * SIZE);
       }
       if (!ox || ox.length !== n) {
         ox = new Float32Array(n); oy = new Float32Array(n); vx = new Float32Array(n); vy = new Float32Array(n);

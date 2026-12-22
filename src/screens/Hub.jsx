@@ -84,15 +84,14 @@ function PosterCard({
           position: "relative",
           display: "flex",
           flexDirection: "column",
-          justifyContent: "flex-end",
+          justifyContent: isMobile ? "center" : "flex-end",
           width: "100%",
-          // Desktop: height budgeted from the viewport so the whole Hub
-          // (brand + posters + footer) fits one screen; mobile keeps a
-          // portrait ratio and scrolls naturally.
-          aspectRatio: isMobile ? "4 / 5" : "auto",
-          height: isMobile ? "auto" : "min(60vh, 600px)",
-          minHeight: isMobile ? 0 : 320,
-          maxHeight: isMobile ? 520 : 600,
+          // Height is budgeted from the viewport so the whole Hub (brand +
+          // posters + footer) fits one screen: three posters side by side
+          // on desktop, three wide banners stacked on phones.
+          height: isMobile ? PHONE_POSTER_HEIGHT : "min(60vh, 600px)",
+          minHeight: isMobile ? 132 : 320,
+          maxHeight: isMobile ? 220 : 600,
           borderRadius: R.sheet,
           overflow: "hidden",
           isolation: "isolate",
@@ -119,6 +118,16 @@ function PosterCard({
             interactive={!locked}
             onError={() => setSrcIdx((i) => i + 1)}
             style={{
+              // Phone banner: the soldier stands at the trailing edge,
+              // cropped at the waist, with the name beside him.
+              ...(isMobile ? {
+                inset: "auto",
+                top: 0,
+                insetInlineEnd: 0,
+                width: "auto",
+                height: "135%",
+                aspectRatio: "0.85",
+              } : null),
               // Locked artwork recedes into its own backdrop: toward
               // paper on the light poster, toward black on the dark one.
               filter: locked
@@ -157,12 +166,13 @@ function PosterCard({
           background: `linear-gradient(to top, ${shade}0.94) 0%, ${shade}0.6) 14%, ${shade}0) 34%)`,
         }} />
 
-        {/* Name — the only text on the poster, centred under the figure */}
+        {/* Name — the only text on the poster: centred under the figure on
+            desktop, beside it on phones */}
         <div style={{
           position: "relative",
-          padding: isMobile ? "16px 18px 18px" : "20px 22px 22px",
-          textAlign: "center",
-          ...T.title1,
+          padding: isMobile ? "0 8px" : "20px 22px 22px",
+          textAlign: isMobile ? "start" : "center",
+          ...(isMobile ? T.title2 : T.title1),
           color: locked ? `${tint}0.62)` : ink,
           overflowWrap: "break-word",
         }}>
@@ -172,6 +182,12 @@ function PosterCard({
     </div>
   );
 }
+
+// Phone banner height: a third of what the brand block, gaps and footer
+// leave of the visible screen, so all three consoles show without
+// scrolling. Very short screens stop at the minHeight and scroll a little.
+const PHONE_POSTER_HEIGHT =
+  "calc((100svh - 262px - var(--safe-top) - var(--safe-bottom)) / 3)";
 
 export default function Hub() {
   const { profile, signOut } = useAuth();
@@ -215,7 +231,7 @@ export default function Hub() {
     <Page>
       <div style={{
         position: "relative",
-        minHeight: "100vh",
+        minHeight: isMobile ? "100svh" : "100vh",
         display: "flex",
         flexDirection: "column",
         boxSizing: "border-box",
@@ -256,7 +272,7 @@ export default function Hub() {
             maxWidth: isMobile ? 520 : 1100,
             display: "flex",
             flexDirection: "column",
-            gap: isMobile ? 22 : 28,
+            gap: isMobile ? 18 : 28,
           }}>
             {/* Brand block */}
             <div style={{
@@ -270,8 +286,8 @@ export default function Hub() {
                 alt="Z5"
                 style={{
                   width: "100%",
-                  maxWidth: isMobile ? 170 : 200,
-                  maxHeight: isMobile ? 95 : 105,
+                  maxWidth: isMobile ? 130 : 200,
+                  maxHeight: isMobile ? 72 : 105,
                   objectFit: "contain",
                   display: "block",
                   marginBottom: 12,
@@ -304,7 +320,7 @@ export default function Hub() {
               display: "grid",
               gridTemplateColumns: isMobile ? "1fr" : "repeat(3, 1fr)",
               // Frameless posters need air between them to read as three.
-              gap: isMobile ? 36 : 64,
+              gap: isMobile ? 12 : 64,
             }}>
               {banners.map((b, i) => (
                 <PosterCard
