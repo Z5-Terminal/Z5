@@ -1,29 +1,39 @@
-// Z5 :: Counter — a stopwatch on top, one big tap area, a running count.
+// Z5 :: Counter — start a drill, tap to count, end it. Every drill is
+// saved with its time and count, summed per day, and can carry notes and
+// photos of handwritten paper.
 //
-// The first tap starts the clock. State lives on this device only
-// (localStorage, per user), so switching tabs, locking the phone or
-// refreshing never loses the count. The clock is derived from a start
-// timestamp, so it stays correct while the page is in the background.
-import { useCallback, useEffect, useRef, useState } from "react";
+// The drill in progress lives on the device (localStorage, per user), so
+// switching tabs, locking the phone or refreshing never loses the count.
+// The clock is derived from a start timestamp, so it stays correct while
+// the page is in the background. Saved drills: see data/drills.js.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../auth";
-import { useI18n } from "../i18n";
+import { useI18n, fmtWhen } from "../i18n";
 import { useTheme } from "../ThemeContext";
 import { useIsMobile } from "../useIsMobile";
 import { C, R, T, NUM, FONT } from "../theme";
 import { MOTION } from "../motion";
-import { PageHeader, Btn, Num, ConfirmDialog, ABOVE_TABBAR } from "../ui";
+import {
+  PageHeader, Panel, List, Row, Btn, IconButton, Num, Field, Textarea, Notice, ErrLine,
+  EmptyState, Skeleton, Modal, ConfirmDialog, Icon, ABOVE_TABBAR,
+} from "../ui";
+import {
+  listLocalDrills, addDrill, updateDrill, deleteDrill, syncDrills, localDay,
+  uploadDrillPhoto, removeDrillPhoto, drillPhotoUrl,
+} from "../data/drills";
 
-const EMPTY = { count: 0, elapsed: 0, startedAt: null };
+const IDLE = { count: 0, startedAt: null };
 
 function load(key) {
   try {
     const s = JSON.parse(localStorage.getItem(key));
-    if (!s || !Number.isFinite(s.count) || !Number.isFinite(s.elapsed)) return EMPTY;
-    return { count: s.count, elapsed: s.elapsed, startedAt: Number.isFinite(s.startedAt) ? s.startedAt : null };
-  } catch { return EMPTY; }
+    if (!s || !Number.isFinite(s.count)) return IDLE;
+    // The first version could pause and kept the time so far in `elapsed`.
+    const elapsed = Number.isFinite(s.elapsed) ? s.elapsed : 0;
+    if (Number.isFinite(s.startedAt)) return { count: s.count, startedAt: s.startedAt - elapsed };
+    return elapsed > 0 || s.count > 0 ? { count: s.count, startedAt: Date.now() - elapsed } : IDLE;
+  } catch { return IDLE; }
 }
-
-const elapsedOf = (s) => s.elapsed + (s.startedAt ? Math.max(0, Date.now() - s.startedAt) : 0);
 
 // 00:00.0, or 1:00:00.0 past the hour.
 function formatElapsed(ms) {
@@ -35,15 +45,18 @@ function formatElapsed(ms) {
   return `${h ? `${h}:${pad(m)}` : pad(m)}:${pad(sec % 60)}.${tenths % 10}`;
 }
 
+// Whole seconds, for finished drills.
+const formatDuration = (ms) => formatElapsed(ms).slice(0, -2);
+
 // Ticks on its own so the rest of the screen only renders on a tap.
-function Clock({ state }) {
+function Clock({ startedAt }) {
   const [, tick] = useState(0);
   useEffect(() => {
-    if (!state.startedAt) return;
+    if (!startedAt) return;
     const id = setInterval(() => tick((n) => n + 1), 100);
     return () => clearInterval(id);
-  }, [state.startedAt]);
-  return <Num>{formatElapsed(elapsedOf(state))}</Num>;
+  }, [startedAt]);
+  return <Num>{formatElapsed(startedAt ? Math.max(0, Date.now() - startedAt) : 0)}</Num>;
 }
 
 // Keep the screen on while the clock runs, where the browser allows it.
@@ -76,14 +89,18 @@ export default function Counter() {
   const { t } = useI18n();
   const { mode } = useTheme();
   const isMobile = useIsMobile();
-  const storageKey = `z5-counter:${profile?.id || "local"}`;
+  const userId = profile?.id;
+  const storageKey = `z5-counter:${userId || "local"}`;
   const [state, setState] = useState(() => load(storageKey));
-  const [confirmReset, setConfirmReset] = useState(false);
+  const [drills, setDrills] = useState(() => listLocalDrills(userId));
+  const [offline, setOffline] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [openId, setOpenId] = useState(null);
+  const [justEnded, setJustEnded] = useState(false);
+  const [confirm, setConfirm] = useState(null); // "discard" | drill id
   const lastPointer = useRef(0);
 
   const running = state.startedAt !== null;
-  const started = running || state.elapsed > 0 || state.count > 0;
-  const paused = started && !running;
 
   useEffect(() => {
     try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { /* storage unavailable */ }
@@ -91,158 +108,368 @@ export default function Counter() {
 
   useWakeLock(running);
 
-  const add = useCallback(() => {
-    setState((s) => ({ ...s, count: s.count + 1, startedAt: s.startedAt ?? Date.now() }));
-    if (navigator.vibrate) navigator.vibrate(12);
-  }, []);
+  const refresh = useCallback(() => setDrills(listLocalDrills(userId)), [userId]);
+  const sync = useCallback(async () => {
+    const { error } = await syncDrills(userId);
+    setOffline(!!error);
+    refresh();
+  }, [userId, refresh]);
+
+  useEffect(() => {
+    sync();
+    window.addEventListener("online", sync);
+    return () => window.removeEventListener("online", sync);
+  }, [sync]);
+
+  // Drills are listed newest first, so the days come out in order too.
+  const days = useMemo(() => {
+    const map = new Map();
+    for (const d of drills) {
+      if (!map.has(d.day)) map.set(d.day, { day: d.day, total: 0, drills: [] });
+      const g = map.get(d.day);
+      g.total += d.count;
+      g.drills.push(d);
+    }
+    return [...map.values()];
+  }, [drills]);
+
+  const today = localDay(Date.now());
+  const todayTotal = days.find((g) => g.day === today)?.total || 0;
+
+  function dayLabel(day) {
+    if (day === today) return t("counter.today");
+    const [y, m, d] = day.split("-").map(Number);
+    return fmtWhen(new Date(y, m - 1, d), t, { weekday: "long", month: "short", day: "numeric" });
+  }
 
   // Count on touch-down, not on release: every finger counts, and fast
   // taps are never swallowed. Keyboards and screen readers only send a
   // click, so a click with no recent touch-down counts too.
-  // (A disabled button still gets pointerdown, hence the paused checks.)
+  const add = () => {
+    setState((s) => (s.startedAt === null ? s : { ...s, count: s.count + 1 }));
+    if (navigator.vibrate) navigator.vibrate(12);
+  };
+  // (A disabled button still gets pointerdown, hence the running checks.)
   function onPointerDown(e) {
-    if (paused) return;
-    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (!running || (e.pointerType === "mouse" && e.button !== 0)) return;
     lastPointer.current = Date.now();
     add();
   }
   function onClick(e) {
-    if (!paused && e.detail === 0 && Date.now() - lastPointer.current > 700) add();
+    if (running && e.detail === 0 && Date.now() - lastPointer.current > 700) add();
   }
 
-  function toggle() {
-    setState((s) => (s.startedAt
-      ? { ...s, elapsed: elapsedOf(s), startedAt: null }
-      : { ...s, startedAt: Date.now() }));
-  }
   const undo = () => setState((s) => ({ ...s, count: Math.max(0, s.count - 1) }));
 
+  function endDrill() {
+    const drill = addDrill(userId, { startedAt: state.startedAt, endedAt: Date.now(), count: state.count });
+    setSaveFailed(!drill);
+    if (!drill) return; // keep the drill running rather than lose it
+    setState(IDLE);
+    refresh();
+    setJustEnded(true);
+    setOpenId(drill.id);
+    sync();
+  }
+
+  const patchDrill = (id, patch) => { setSaveFailed(!updateDrill(userId, id, patch)); refresh(); };
+
+  const open = drills.find((d) => d.id === openId) || null;
   const digits = String(state.count).length;
   const countSize = (isMobile ? 132 : 176) * (digits > 3 ? 3 / digits : 1);
 
   return (
-    <div style={{
-      display: "flex",
-      flexDirection: "column",
-      gap: isMobile ? 12 : 16,
-      // Fill the screen between the top bar and the tab bar.
-      height: isMobile
-        ? `calc(100dvh - 73px - var(--safe-top) - ${ABOVE_TABBAR})`
-        : "calc(100dvh - 92px)",
-      minHeight: 440,
-    }}>
-      <PageHeader
-        title={t("counter.title")}
-        action={
-          <Btn type="button" small onClick={() => setConfirmReset(true)} disabled={!started} style={{ opacity: started ? 1 : 0.4 }}>
-            {t("counter.reset")}
-          </Btn>
-        }
-      />
-
-      <div role="timer" aria-label={t("counter.time")} style={{
-        textAlign: "center",
-        fontSize: isMobile ? 56 : 72,
-        lineHeight: 1.05,
-        fontWeight: 700,
-        letterSpacing: "-0.025em",
-        color: paused ? C.dim : C.bright,
-        transition: `color ${MOTION.fade}`,
+    <div>
+      <div style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: isMobile ? 12 : 16,
+        // Fill the screen between the top bar and the tab bar, leaving the
+        // top of the drill list in view.
+        height: isMobile
+          ? `calc(100dvh - 131px - var(--safe-top) - ${ABOVE_TABBAR})`
+          : "calc(100dvh - 160px)",
+        minHeight: 420,
       }}>
-        <Clock state={state} />
-      </div>
-
-      <button
-        type="button"
-        data-press="scale"
-        data-press-depth="soft"
-        disabled={paused}
-        aria-label={t("counter.tap_label", { n: state.count })}
-        onPointerDown={onPointerDown}
-        onClick={onClick}
-        onContextMenu={(e) => e.preventDefault()}
-        style={{
-          all: "unset",
-          boxSizing: "border-box",
-          position: "relative",
-          flex: 1,
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          overflow: "hidden",
-          borderRadius: R.sheet,
-          background: C.panel,
-          border: `1px solid ${C.border}`,
-          boxShadow: C.shadow,
-          cursor: paused ? "default" : "pointer",
-          fontFamily: FONT,
-          // Taps only: no scrolling, zooming, selecting or long-press menu.
-          touchAction: "none",
-          userSelect: "none",
-          WebkitUserSelect: "none",
-          WebkitTouchCallout: "none",
-        }}
-      >
-        <img
-          src={`${import.meta.env.BASE_URL}z5-logo.png`}
-          alt=""
-          draggable={false}
-          style={{
-            position: "absolute",
-            top: isMobile ? 20 : 28,
-            height: isMobile ? 44 : 60,
-            width: "auto",
-            pointerEvents: "none",
-            opacity: paused ? 0.4 : 0.85,
-            filter: mode === "dark" ? "invert(0.9)" : "none",
-          }}
+        <PageHeader
+          title={t("counter.title")}
+          action={running && (
+            <Btn type="button" small onClick={() => setConfirm("discard")}>{t("counter.discard")}</Btn>
+          )}
         />
-        <span
-          key={state.count}
-          aria-hidden
+
+        <div role="timer" aria-label={t("counter.time")} style={{
+          textAlign: "center",
+          fontSize: isMobile ? 56 : 72,
+          lineHeight: 1.05,
+          fontWeight: 700,
+          letterSpacing: "-0.025em",
+          color: running ? C.bright : C.dim,
+          transition: `color ${MOTION.fade}`,
+        }}>
+          <Clock startedAt={state.startedAt} />
+        </div>
+
+        <button
+          type="button"
+          data-press="scale"
+          data-press-depth="soft"
+          disabled={!running}
+          aria-label={t("counter.tap_label", { n: state.count })}
+          onPointerDown={onPointerDown}
+          onClick={onClick}
+          onContextMenu={(e) => e.preventDefault()}
           style={{
-            ...NUM,
-            fontSize: countSize,
-            lineHeight: 1,
-            fontWeight: 700,
-            letterSpacing: "-0.04em",
-            color: paused ? C.dim : C.bright,
-            animation: state.count > 0 && !paused ? "z5-pop 220ms var(--z5-spring)" : "none",
+            all: "unset",
+            boxSizing: "border-box",
+            position: "relative",
+            flex: 1,
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            overflow: "hidden",
+            borderRadius: R.sheet,
+            background: C.panel,
+            border: `1px solid ${C.border}`,
+            boxShadow: C.shadow,
+            cursor: running ? "pointer" : "default",
+            fontFamily: FONT,
+            // Taps only during a drill: no scrolling, zooming, selecting or
+            // long-press menu. Between drills the page scrolls from here.
+            touchAction: running ? "none" : "manipulation",
+            userSelect: "none",
+            WebkitUserSelect: "none",
+            WebkitTouchCallout: "none",
           }}
         >
-          {state.count}
-        </span>
-        <span aria-hidden style={{
-          position: "absolute",
-          bottom: isMobile ? 20 : 28,
-          ...T.callout,
-          color: C.dim,
-        }}>
-          {paused ? t("counter.paused") : t("counter.hint")}
-        </span>
-      </button>
+          <img
+            src={`${import.meta.env.BASE_URL}z5-logo.png`}
+            alt=""
+            draggable={false}
+            style={{
+              position: "absolute",
+              top: isMobile ? 20 : 28,
+              height: isMobile ? 44 : 60,
+              width: "auto",
+              pointerEvents: "none",
+              opacity: running ? 0.85 : 0.4,
+              filter: mode === "dark" ? "invert(0.9)" : "none",
+            }}
+          />
+          <span
+            key={state.count}
+            aria-hidden
+            style={{
+              ...NUM,
+              fontSize: countSize,
+              lineHeight: 1,
+              fontWeight: 700,
+              letterSpacing: "-0.04em",
+              color: running ? C.bright : C.dim,
+              animation: state.count > 0 ? "z5-pop 220ms var(--z5-spring)" : "none",
+            }}
+          >
+            {state.count}
+          </span>
+          <span aria-hidden style={{
+            position: "absolute",
+            bottom: isMobile ? 20 : 28,
+            ...T.callout,
+            color: C.dim,
+          }}>
+            {running ? t("counter.hint") : t("counter.idle_hint")}
+          </span>
+        </button>
 
-      <div style={{ display: "flex", gap: 10 }}>
-        <Btn type="button" onClick={undo} disabled={state.count === 0} icon="minus"
-          style={{ flex: 1, opacity: state.count === 0 ? 0.4 : 1 }}>
-          {t("counter.undo")}
-        </Btn>
-        <Btn type="button" primary onClick={toggle} style={{ flex: 1 }}>
-          {running ? t("counter.pause") : paused ? t("counter.resume") : t("counter.start")}
-        </Btn>
+        <div style={{ display: "flex", gap: 10 }}>
+          {running ? (
+            <>
+              <Btn type="button" onClick={undo} disabled={state.count === 0} icon="minus"
+                style={{ flex: 1, opacity: state.count === 0 ? 0.4 : 1 }}>
+                {t("counter.undo")}
+              </Btn>
+              <Btn type="button" primary onClick={endDrill} style={{ flex: 1 }}>{t("counter.end")}</Btn>
+            </>
+          ) : (
+            <Btn type="button" primary fullWidth onClick={() => setState({ count: 0, startedAt: Date.now() })}>
+              {t("counter.start")}
+            </Btn>
+          )}
+        </div>
       </div>
 
+      {saveFailed && <Notice tone="error" style={{ marginTop: 12 }}>{t("counter.save_failed")}</Notice>}
+
+      <Panel
+        title={t("counter.today_total")}
+        action={<Num style={{ ...T.title2, color: C.bright }}>{todayTotal}</Num>}
+      >
+        <div style={{ ...T.footnote, color: C.dim }}>
+          {offline && drills.some((d) => d.dirty) ? t("counter.not_synced") : t("counter.private")}
+        </div>
+      </Panel>
+
+      {days.length === 0 && (
+        <Panel><EmptyState compact icon="tap" title={t("counter.empty")} /></Panel>
+      )}
+      {days.map((g) => (
+        <Panel
+          key={g.day}
+          title={dayLabel(g.day)}
+          action={<span style={{ ...T.callout, color: C.dim }}>{t("counter.day_total")} <Num style={{ color: C.bright, fontWeight: 600 }}>{g.total}</Num></span>}
+        >
+          <List>
+            {g.drills.map((d, i) => (
+              <Row
+                key={d.id}
+                chevron
+                onClick={() => { setJustEnded(false); setOpenId(d.id); }}
+                title={t("counter.drill_n", { n: g.drills.length - i })}
+                subtitle={<DrillMeta drill={d} />}
+                trailing={<>
+                  {d.photos.length > 0 && <Icon name="camera" size={16} style={{ color: C.dim }} title={t("counter.has_photo")} />}
+                  <Num style={{ ...T.headline, color: C.bright }}>{d.count}</Num>
+                </>}
+              />
+            ))}
+          </List>
+        </Panel>
+      ))}
+
+      <Modal
+        open={!!open}
+        onClose={() => { setOpenId(null); sync(); }}
+        title={justEnded ? t("counter.saved_title") : t("counter.drill")}
+      >
+        {open && (
+          <DrillEditor
+            key={open.id}
+            drill={open}
+            userId={userId}
+            onPatch={(patch) => patchDrill(open.id, patch)}
+            onDone={() => { setOpenId(null); sync(); }}
+            onDelete={() => { setConfirm(open.id); setOpenId(null); }}
+          />
+        )}
+      </Modal>
+
       <ConfirmDialog
-        open={confirmReset}
-        title={t("counter.reset_title")}
-        message={t("counter.reset_message")}
-        confirmLabel={t("counter.reset")}
+        open={!!confirm}
+        title={confirm === "discard" ? t("counter.discard_title") : t("counter.delete_title")}
+        message={confirm === "discard" ? t("counter.discard_message") : t("counter.delete_message")}
+        confirmLabel={confirm === "discard" ? t("counter.discard") : t("common.delete")}
         cancelLabel={t("common.cancel")}
-        onConfirm={() => { setState(EMPTY); setConfirmReset(false); }}
-        onCancel={() => setConfirmReset(false)}
+        onConfirm={() => {
+          if (confirm === "discard") setState(IDLE);
+          else { deleteDrill(userId, confirm); refresh(); sync(); }
+          setConfirm(null);
+        }}
+        onCancel={() => setConfirm(null)}
       />
+    </div>
+  );
+}
+
+function DrillMeta({ drill }) {
+  return (
+    <>
+      <Num>{fmtWhen(drill.started_at, null, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</Num>
+      {" · "}
+      <Num>{formatDuration(drill.duration_ms)}</Num>
+      {drill.notes ? <> · <bdi>{drill.notes}</bdi></> : null}
+    </>
+  );
+}
+
+// Notes and photos of one drill. Notes save on every keystroke; the parent
+// syncs when the dialog closes.
+function DrillEditor({ drill, userId, onPatch, onDone, onDelete }) {
+  const { t } = useI18n();
+  const [uploading, setUploading] = useState(false);
+  const [err, setErr] = useState(null);
+  const cameraRef = useRef(null);
+  const libraryRef = useRef(null);
+  // The upload outlives a render, so read the photo list at the end.
+  const photos = useRef(drill.photos);
+  photos.current = drill.photos;
+
+  async function onFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // the same file can be picked again
+    if (!file) return;
+    setErr(null);
+    setUploading(true);
+    const { path, error } = await uploadDrillPhoto(userId, drill.id, file);
+    setUploading(false);
+    if (error) setErr(t("counter.photo_failed"));
+    else onPatch({ photos: [...photos.current, path] });
+  }
+
+  async function removePhoto(path) {
+    setErr(null);
+    const { error } = await removeDrillPhoto(path);
+    if (error) setErr(t("counter.photo_remove_failed"));
+    else onPatch({ photos: photos.current.filter((p) => p !== path) });
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
+        <Num style={{ ...T.largeTitle, color: C.bright }}>{drill.count}</Num>
+        <span style={{ ...T.callout, color: C.dim }}><DrillMeta drill={{ ...drill, notes: "" }} /></span>
+      </div>
+
+      <Field label={t("counter.notes")}>
+        <Textarea
+          dir="auto"
+          value={drill.notes}
+          placeholder={t("counter.notes_placeholder")}
+          onChange={(e) => onPatch({ notes: e.target.value })}
+        />
+      </Field>
+
+      {drill.photos.map((path) => (
+        <Photo key={path} path={path} onRemove={() => removePhoto(path)} />
+      ))}
+
+      <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} />
+      <input ref={libraryRef} type="file" accept="image/*" hidden onChange={onFile} />
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <Btn type="button" icon="camera" busy={uploading} disabled={uploading} style={{ flex: 1 }}
+          onClick={() => cameraRef.current.click()}>{t("counter.take_photo")}</Btn>
+        <Btn type="button" icon="image" disabled={uploading} style={{ flex: 1 }}
+          onClick={() => libraryRef.current.click()}>{t("counter.choose_photo")}</Btn>
+      </div>
+      {err && <ErrLine>{err}</ErrLine>}
+
+      <Btn type="button" primary fullWidth onClick={onDone} disabled={uploading}>{t("counter.done")}</Btn>
+      <Btn type="button" danger plain fullWidth onClick={onDelete} disabled={uploading}>{t("counter.delete")}</Btn>
+    </div>
+  );
+}
+
+function Photo({ path, onRemove }) {
+  const { t } = useI18n();
+  const [url, setUrl] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    drillPhotoUrl(path)
+      .then((u) => { if (live) { setUrl(u); setFailed(!u); } })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [path]);
+  return (
+    <div style={{ position: "relative" }}>
+      {failed ? <Notice>{t("counter.photo_unavailable")}</Notice>
+        : url ? (
+          <img src={url} alt={t("counter.photo_alt")} onError={() => setFailed(true)}
+            style={{ display: "block", width: "100%", borderRadius: R.md }} />
+        ) : <Skeleton height={180} />}
+      <IconButton icon="trash" label={t("counter.photo_remove")} onClick={onRemove}
+        style={{ position: "absolute", top: 10, insetInlineEnd: 10, background: C.materialSolid }} />
     </div>
   );
 }
