@@ -13,14 +13,17 @@ import { useTheme } from "../ThemeContext";
 import { useIsMobile } from "../useIsMobile";
 import { C, R, T, NUM, FONT } from "../theme";
 import {
-  PageHeader, Panel, List, Row, Btn, IconButton, Switch, Segmented, Badge, Num, Field, Input, Textarea, Notice, ErrLine,
+  PageHeader, Panel, Tile, List, Row, Btn, IconButton, Switch, Segmented, Badge, Num, Field, Input, Textarea, Notice, ErrLine,
   EmptyState, Skeleton, Modal, FullScreen, ConfirmDialog, Icon,
 } from "../ui";
 import {
   listLocalDrills, addDrill, updateDrill, deleteDrill, syncDrills, localDay,
   uploadDrillPhoto, removeDrillPhoto, drillPhotoUrl,
 } from "../data/drills";
-import { useSoundCounter, soundCountingSupported, requestMicrophone, SENSITIVITIES } from "../soundCounter";
+import {
+  useSoundCounter, soundCountingSupported, requestMicrophone, SENSITIVITIES,
+  keepRecording, getRecording, dropRecording, recordingToWav, shareFile,
+} from "../soundCounter";
 
 const IDLE = { count: 0, startedAt: null };
 
@@ -109,6 +112,8 @@ export default function Counter() {
   const [confirm, setConfirm] = useState(null); // "discard" | drill id
   const [sound, setSound] = useState(loadSound);
   const [micBlocked, setMicBlocked] = useState(false);
+  // Records the next drill only, and is never remembered between visits.
+  const [calibrate, setCalibrate] = useState(false);
   const lastPointer = useRef(0);
   const lastHeard = useRef(-Infinity);
 
@@ -128,9 +133,10 @@ export default function Counter() {
   const undo = () => setState((s) => ({ ...s, count: Math.max(0, s.count - 1) }));
 
   // No vibration here: the microphone would hear it.
-  const { status: micStatus, touched } = useSoundCounter({
+  const { status: micStatus, recording, touched, takeRecording } = useSoundCounter({
     active: running && sound.on,
     sensitivity: sound.sensitivity,
+    record: calibrate,
     onHit: () => { lastHeard.current = performance.now(); addOne(); },
   });
   // The microphone can hear a finger land just before the touch arrives;
@@ -144,6 +150,7 @@ export default function Counter() {
 
   async function toggleSound(on) {
     setMicBlocked(false);
+    setCalibrate(false);
     if (on && !(await requestMicrophone())) { setMicBlocked(true); return; }
     setSound((s) => ({ ...s, on }));
   }
@@ -202,6 +209,9 @@ export default function Counter() {
     const drill = addDrill(userId, { startedAt: state.startedAt, endedAt: Date.now(), count: state.count });
     setSaveFailed(!drill);
     if (!drill) return; // keep the drill running rather than lose it
+    const rec = takeRecording();
+    if (rec) keepRecording(drill.id, rec);
+    setCalibrate(false);
     setState(IDLE);
     refresh();
     setJustEnded(true);
@@ -257,6 +267,12 @@ export default function Counter() {
               </Field>
             </div>
           )}
+          {sound.on && (
+            <div style={{ marginTop: 16 }}>
+              <Switch checked={calibrate} onChange={setCalibrate} label={t("counter.calibrate")} />
+              <div style={{ ...T.footnote, color: C.dim, marginTop: 4 }}>{t("counter.calibrate_help")}</div>
+            </div>
+          )}
           {micBlocked && <ErrLine>{t("counter.mic_blocked")}</ErrLine>}
         </Panel>
       )}
@@ -272,7 +288,12 @@ export default function Counter() {
             maxWidth: 900,
             marginInline: "auto",
           }}>
-            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 10 }}>
+              {recording !== "off" && (
+                <span role="status" style={{ marginInlineEnd: "auto" }}>
+                  <Badge tone={recording === "on" ? "error" : "default"}>{t(`counter.rec_${recording}`)}</Badge>
+                </span>
+              )}
               <Btn type="button" small onClick={() => setConfirm("discard")}>{t("counter.discard")}</Btn>
             </div>
 
@@ -342,6 +363,9 @@ export default function Counter() {
                   lineHeight: 1,
                   fontWeight: 700,
                   letterSpacing: "-0.04em",
+                  // The number is a new element after every count; a touch that
+                  // landed on the old one would be lost mid-event.
+                  pointerEvents: "none",
                   color: C.bright,
                   animation: state.count > 0 ? "z5-pop 220ms var(--z5-spring)" : "none",
                 }}
@@ -389,6 +413,7 @@ export default function Counter() {
                 title={d.name?.trim() ? <bdi>{d.name}</bdi> : t("counter.drill_n", { n: g.drills.length - i })}
                 subtitle={<DrillMeta drill={d} />}
                 trailing={<>
+                  {getRecording(d.id) && <Icon name="mic" size={16} style={{ color: C.dim }} title={t("counter.has_recording")} />}
                   {d.photos.length > 0 && <Icon name="camera" size={16} style={{ color: C.dim }} title={t("counter.has_photo")} />}
                   <Num style={{ ...T.headline, color: C.bright }}>{d.count}</Num>
                 </>}
@@ -422,8 +447,8 @@ export default function Counter() {
         confirmLabel={confirm === "discard" ? t("counter.discard") : t("common.delete")}
         cancelLabel={t("common.cancel")}
         onConfirm={() => {
-          if (confirm === "discard") setState(IDLE);
-          else { deleteDrill(userId, confirm); refresh(); sync(); }
+          if (confirm === "discard") { takeRecording(); setCalibrate(false); setState(IDLE); }
+          else { dropRecording(confirm); deleteDrill(userId, confirm); refresh(); sync(); }
           setConfirm(null);
         }}
         onCancel={() => setConfirm(null)}
@@ -481,6 +506,8 @@ function DrillEditor({ drill, userId, onPatch, onDone, onDelete }) {
         <span style={{ ...T.callout, color: C.dim }}><DrillMeta drill={{ ...drill, notes: "" }} /></span>
       </div>
 
+      <Calibration drill={drill} />
+
       <Field label={t("counter.name")}>
         <Input
           dir="auto"
@@ -517,6 +544,52 @@ function DrillEditor({ drill, userId, onPatch, onDone, onDelete }) {
       <Btn type="button" primary fullWidth onClick={onDone} disabled={uploading}>{t("counter.done")}</Btn>
       <Btn type="button" danger plain fullWidth onClick={onDelete} disabled={uploading}>{t("counter.delete")}</Btn>
     </div>
+  );
+}
+
+// Shown after a calibration drill, while its recording is still in memory.
+function Calibration({ drill }) {
+  const { t } = useI18n();
+  const [rec, setRec] = useState(() => getRecording(drill.id));
+  const [real, setReal] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    if (!rec) return;
+    const u = URL.createObjectURL(recordingToWav(rec));
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [rec]);
+  if (!rec) return null;
+  const valid = /^\d+$/.test(real);
+
+  async function share() {
+    setFailed(false);
+    const blob = recordingToWav(rec, {
+      real: Number(real), count: drill.count, started_at: drill.started_at, device: navigator.userAgent,
+    });
+    const name = `z5-calibration_real-${Number(real)}_counted-${drill.count}_${rec.sensitivity}_${drill.id.slice(0, 8)}.wav`;
+    if (!(await shareFile(new File([blob], name, { type: "audio/wav" })))) setFailed(true);
+  }
+
+  return (
+    <Tile>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ ...T.headline, color: C.bright }}>{t("counter.cal_title")}</div>
+        {url && <audio controls src={url} style={{ width: "100%" }} />}
+        <Field label={t("counter.cal_real")}>
+          <Input inputMode="numeric" value={real} onChange={(e) => setReal(e.target.value.replace(/\D/g, "").slice(0, 4))} />
+        </Field>
+        <Btn type="button" active={valid} disabled={!valid} onClick={share} style={{ opacity: valid ? 1 : 0.4 }}>
+          {t("counter.cal_share")}
+        </Btn>
+        <Btn type="button" plain danger onClick={() => { dropRecording(drill.id); setRec(null); }}>
+          {t("counter.cal_delete")}
+        </Btn>
+        <div style={{ ...T.footnote, color: C.dim }}>{t("counter.cal_note")}</div>
+        {failed && <ErrLine>{t("counter.cal_failed")}</ErrLine>}
+      </div>
+    </Tile>
   );
 }
 
